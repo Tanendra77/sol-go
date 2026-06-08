@@ -40,7 +40,7 @@ Thumbs.db
 
 # Build output
 dist/
-build/
+build/bin
 bin/
 
 # dock
