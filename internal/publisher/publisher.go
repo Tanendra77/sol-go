@@ -21,6 +21,7 @@ const (
 type command struct {
 	kind cmdKind
 	rate int
+	ack  chan struct{} // closed by run() once applied; nil means fire-and-forget
 }
 
 type Publisher struct {
@@ -31,12 +32,12 @@ type Publisher struct {
 	metrics *metrics.Counters
 	log     *logging.Logger
 
-	cmds   chan command
+	cmds chan command
+
+	mu     sync.RWMutex
+	state  State
 	cancel context.CancelFunc
 	done   chan struct{}
-
-	mu    sync.RWMutex
-	state State
 }
 
 func New(id string, cfg Config, conn solace.ConnectionConfig, dial solace.Dialer, m *metrics.Counters, log *logging.Logger) *Publisher {
@@ -83,17 +84,20 @@ func (p *Publisher) Start() error {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	p.mu.Lock()
 	p.cancel = cancel
-	p.done = make(chan struct{})
+	p.done = done
+	p.state = StateRunning
+	p.mu.Unlock()
 	p.metrics.MarkStarted()
-	p.setState(StateRunning)
 	p.log.Info(p.id, "started")
-	go p.run(ctx, session, pub, gen)
+	go p.run(ctx, done, session, pub, gen)
 	return nil
 }
 
-func (p *Publisher) run(ctx context.Context, session solace.Session, pub solace.Publisher, gen generator) {
-	defer close(p.done)
+func (p *Publisher) run(ctx context.Context, done chan struct{}, session solace.Session, pub solace.Publisher, gen generator) {
+	defer close(done)
 	defer session.Close()
 	defer pub.Close()
 	defer func() {
@@ -112,8 +116,8 @@ func (p *Publisher) run(ctx context.Context, session solace.Session, pub solace.
 		case <-ctx.Done():
 			return
 		case c := <-p.cmds:
-			// State() is owned by Pause/Resume (set synchronously so the UI sees
-			// it immediately). The loop only flips the publish gate here.
+			// State() is set synchronously by Pause/Resume so the UI reflects it
+			// immediately; the loop applies the publish gate here, then acks.
 			switch c.kind {
 			case cmdPause:
 				paused = true
@@ -126,6 +130,9 @@ func (p *Publisher) run(ctx context.Context, session solace.Session, pub solace.
 				p.mu.Lock()
 				p.cfg.RateMsgsPerSec = c.rate
 				p.mu.Unlock()
+			}
+			if c.ack != nil {
+				close(c.ack)
 			}
 		case <-ticker.C:
 			if paused {
@@ -143,14 +150,20 @@ func (p *Publisher) run(ctx context.Context, session solace.Session, pub solace.
 }
 
 func (p *Publisher) Stop() {
-	if p.cancel == nil {
+	p.mu.Lock()
+	cancel, done := p.cancel, p.done
+	p.mu.Unlock()
+	if cancel == nil {
 		return
 	}
-	p.cancel()
-	<-p.done
-	p.cancel = nil
+	cancel()
+	<-done
 	p.metrics.MarkStopped()
-	p.setState(StateStopped)
+	p.mu.Lock()
+	p.cancel = nil
+	p.done = nil
+	p.state = StateStopped
+	p.mu.Unlock()
 	p.log.Info(p.id, "stopped")
 }
 
@@ -159,7 +172,7 @@ func (p *Publisher) Pause() {
 		return
 	}
 	p.setState(StatePaused)
-	p.send(command{kind: cmdPause})
+	p.sendSync(cmdPause)
 }
 
 func (p *Publisher) Resume() {
@@ -167,13 +180,36 @@ func (p *Publisher) Resume() {
 		return
 	}
 	p.setState(StateRunning)
-	p.send(command{kind: cmdResume})
+	p.sendSync(cmdResume)
 }
 
 func (p *Publisher) SetRate(msgsPerSec int) {
 	p.send(command{kind: cmdSetRate, rate: msgsPerSec})
 }
 
+// sendSync delivers a command and waits until the run goroutine applies it.
+// It also watches the worker's done channel so it can never hang if the worker
+// exits (e.g. a concurrent Stop) before processing the command.
+func (p *Publisher) sendSync(kind cmdKind) {
+	p.mu.RLock()
+	done := p.done
+	p.mu.RUnlock()
+	if done == nil {
+		return
+	}
+	ack := make(chan struct{})
+	select {
+	case p.cmds <- command{kind: kind, ack: ack}:
+	case <-done:
+		return
+	}
+	select {
+	case <-ack:
+	case <-done:
+	}
+}
+
+// send delivers a fire-and-forget command, dropping it if the buffer is full.
 func (p *Publisher) send(c command) {
 	if p.State() == StateStopped {
 		return
