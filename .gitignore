@@ -1,0 +1,72 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binaries
+*.test
+
+# Go coverage
+*.out
+coverage.out
+
+# Go workspace
+go.work
+go.work.sum
+
+# Dependency directories (if used)
+vendor/
+
+# Environment files
+.env
+.env.*
+
+# Logs
+*.log
+logs/
+
+# IDEs
+.vscode/
+.idea/
+.claude
+.agent
+
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Build output
+dist/
+build/
+bin/
+
+# dock
+docs/
+
+# Node.js (if UI uses npm)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Wails
+wailsjs/node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Temporary files
+tmp/
+temp/
+
+# Secrets
+*.pem
+*.key
+*.crt
+*.p12
+*.jks
+
+# Local configuration
+config.local.*
