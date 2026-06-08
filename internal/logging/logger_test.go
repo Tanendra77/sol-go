@@ -1,6 +1,9 @@
 package logging
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestLoggerStoresRecentEntriesAndCapsCapacity(t *testing.T) {
 	l := New(3)
@@ -27,8 +30,12 @@ func TestLoggerNotifiesSubscriber(t *testing.T) {
 	l.Subscribe(func(e Entry) { got <- e })
 	l.Info("app", "hello")
 
-	e := <-got
-	if e.Message != "hello" || e.Level != LevelInfo {
-		t.Fatalf("subscriber got wrong entry: %+v", e)
+	select {
+	case e := <-got:
+		if e.Message != "hello" || e.Level != LevelInfo {
+			t.Fatalf("subscriber got wrong entry: %+v", e)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("subscriber was not notified within timeout")
 	}
 }
