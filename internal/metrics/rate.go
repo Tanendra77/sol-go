@@ -3,6 +3,7 @@ package metrics
 import "time"
 
 // RateTracker derives per-instance msgs/sec by diffing successive message totals.
+// It is not safe for concurrent use; call Compute from a single goroutine.
 type RateTracker struct {
 	prevTotals map[string]int64
 	prevTime   time.Time
