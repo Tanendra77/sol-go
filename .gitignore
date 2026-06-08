@@ -45,6 +45,7 @@ bin/
 
 # dock
 docs/
+data/
 
 # Node.js (if UI uses npm)
 node_modules/
