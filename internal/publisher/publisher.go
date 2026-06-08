@@ -21,7 +21,6 @@ const (
 type command struct {
 	kind cmdKind
 	rate int
-	ack  chan struct{} // closed by run() after processing; nil means fire-and-forget
 }
 
 type Publisher struct {
@@ -113,23 +112,20 @@ func (p *Publisher) run(ctx context.Context, session solace.Session, pub solace.
 		case <-ctx.Done():
 			return
 		case c := <-p.cmds:
+			// State() is owned by Pause/Resume (set synchronously so the UI sees
+			// it immediately). The loop only flips the publish gate here.
 			switch c.kind {
 			case cmdPause:
 				paused = true
-				p.setState(StatePaused)
 				p.log.Info(p.id, "paused")
 			case cmdResume:
 				paused = false
-				p.setState(StateRunning)
 				p.log.Info(p.id, "resumed")
 			case cmdSetRate:
 				ticker.Reset(rateToInterval(c.rate))
 				p.mu.Lock()
 				p.cfg.RateMsgsPerSec = c.rate
 				p.mu.Unlock()
-			}
-			if c.ack != nil {
-				close(c.ack)
 			}
 		case <-ticker.C:
 			if paused {
@@ -159,26 +155,23 @@ func (p *Publisher) Stop() {
 }
 
 func (p *Publisher) Pause() {
-	ack := make(chan struct{})
-	p.sendSync(command{kind: cmdPause, ack: ack})
+	if p.State() == StateStopped {
+		return
+	}
+	p.setState(StatePaused)
+	p.send(command{kind: cmdPause})
 }
 
 func (p *Publisher) Resume() {
-	ack := make(chan struct{})
-	p.sendSync(command{kind: cmdResume, ack: ack})
+	if p.State() == StateStopped {
+		return
+	}
+	p.setState(StateRunning)
+	p.send(command{kind: cmdResume})
 }
 
 func (p *Publisher) SetRate(msgsPerSec int) {
 	p.send(command{kind: cmdSetRate, rate: msgsPerSec})
-}
-
-// sendSync sends a command and waits for the run goroutine to process it.
-func (p *Publisher) sendSync(c command) {
-	if p.State() == StateStopped {
-		return
-	}
-	p.cmds <- c
-	<-c.ack
 }
 
 func (p *Publisher) send(c command) {
