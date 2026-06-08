@@ -2,6 +2,7 @@ package publisher
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -47,8 +48,13 @@ func New(id string, cfg Config, conn solace.ConnectionConfig, dial solace.Dialer
 	}
 }
 
-func (p *Publisher) ID() string     { return p.id }
-func (p *Publisher) Config() Config { return p.cfg }
+func (p *Publisher) ID() string { return p.id }
+
+func (p *Publisher) Config() Config {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.cfg
+}
 
 func (p *Publisher) State() State {
 	p.mu.RLock()
@@ -65,8 +71,19 @@ func (p *Publisher) setState(s State) {
 func (p *Publisher) Snapshot() metrics.Snapshot { return p.metrics.Snapshot() }
 
 func (p *Publisher) Start() error {
+	// Reserve under the lock so a concurrent/double Start can't launch a second
+	// worker and orphan the first.
+	p.mu.Lock()
+	if p.state != StateStopped && p.state != StateError {
+		p.mu.Unlock()
+		return errors.New("publisher already started")
+	}
+	p.state = StateRunning
+	p.mu.Unlock()
+
 	gen, err := newGenerator(p.cfg)
 	if err != nil {
+		p.setState(StateError)
 		return err
 	}
 	session, err := p.dial(p.conn)
@@ -88,7 +105,6 @@ func (p *Publisher) Start() error {
 	p.mu.Lock()
 	p.cancel = cancel
 	p.done = done
-	p.state = StateRunning
 	p.mu.Unlock()
 	p.metrics.MarkStarted()
 	p.log.Info(p.id, "started")
@@ -168,19 +184,29 @@ func (p *Publisher) Stop() {
 }
 
 func (p *Publisher) Pause() {
-	if p.State() == StateStopped {
+	if !p.transitionFromActive(StatePaused) {
 		return
 	}
-	p.setState(StatePaused)
 	p.sendSync(cmdPause)
 }
 
 func (p *Publisher) Resume() {
-	if p.State() == StateStopped {
+	if !p.transitionFromActive(StateRunning) {
 		return
 	}
-	p.setState(StateRunning)
 	p.sendSync(cmdResume)
+}
+
+// transitionFromActive atomically moves to `to` only if the publisher is
+// currently running or paused, so a concurrent Stop can't leave a stale state.
+func (p *Publisher) transitionFromActive(to State) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.state != StateRunning && p.state != StatePaused {
+		return false
+	}
+	p.state = to
+	return true
 }
 
 func (p *Publisher) SetRate(msgsPerSec int) {
