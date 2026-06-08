@@ -48,3 +48,22 @@ func TestFakeDialerCanReturnError(t *testing.T) {
 		t.Fatal("expected dial error")
 	}
 }
+
+func TestTopicMatches(t *testing.T) {
+	cases := []struct {
+		filter, topic string
+		want          bool
+	}{
+		{"trade/abc", "trade/abc", true},
+		{"trade/abc", "trade/xyz", false},
+		{"trade/>", "trade/abc", true},
+		{"trade/>", "trade/abc/def", true},
+		{"trade/>", "other/abc", false},
+		{">", "anything/at/all", true},
+	}
+	for _, c := range cases {
+		if got := topicMatches(c.filter, c.topic); got != c.want {
+			t.Errorf("topicMatches(%q, %q) = %v, want %v", c.filter, c.topic, got, c.want)
+		}
+	}
+}
