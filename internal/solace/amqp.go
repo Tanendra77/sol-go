@@ -24,6 +24,11 @@ func Dial(cfg ConnectionConfig) (Session, error) {
 	if cfg.ClientName != "" {
 		opts.ContainerID = cfg.ClientName
 	}
+	// Solace selects the Message VPN from the AMQP Open hostname; without it the
+	// broker falls back to its default VPN.
+	if cfg.VPN != "" {
+		opts.HostName = cfg.VPN
+	}
 	conn, err := amqp.Dial(ctx, normalizeAddr(cfg.Host), opts)
 	if err != nil {
 		return nil, err
@@ -53,18 +58,27 @@ func (s *amqpSession) NewPublisher() (Publisher, error) {
 }
 
 func (s *amqpSession) NewReceiver(topic string) (Receiver, error) {
-	ctx, cancel := context.WithCancel(context.Background())
-	r, err := s.sess.NewReceiver(ctx, topic, nil)
+	// Bound the link-attach handshake with a timeout...
+	attachCtx, attachCancel := context.WithTimeout(context.Background(), opTimeout)
+	defer attachCancel()
+	r, err := s.sess.NewReceiver(attachCtx, topic, nil)
 	if err != nil {
-		cancel()
 		return nil, err
 	}
+	// ...but drive the long-lived receive loop with a cancel-only context.
+	ctx, cancel := context.WithCancel(context.Background())
 	rec := &amqpReceiver{recv: r, ch: make(chan Message, 1024), cancel: cancel, done: make(chan struct{})}
 	go rec.loop(ctx)
 	return rec, nil
 }
 
-func (s *amqpSession) Close() error { return s.conn.Close() }
+func (s *amqpSession) Close() error {
+	// Detach the session cleanly before closing the connection.
+	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
+	defer cancel()
+	_ = s.sess.Close(ctx)
+	return s.conn.Close()
+}
 
 // amqpPublisher lazily creates one AMQP sender per topic (Phase 1 uses a single topic).
 type amqpPublisher struct {
@@ -103,9 +117,11 @@ func (p *amqpPublisher) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, s := range p.senders {
-		ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
-		_ = s.Close(ctx)
-		cancel()
+		func(snd *amqp.Sender) {
+			ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
+			defer cancel()
+			_ = snd.Close(ctx)
+		}(s)
 	}
 	return nil
 }
@@ -124,7 +140,11 @@ func (r *amqpReceiver) loop(ctx context.Context) {
 		if err != nil {
 			return // ctx cancelled or link closed
 		}
-		_ = r.recv.AcceptMessage(ctx, msg)
+		// Ack with a fresh context: ctx may already be cancelled by Close(),
+		// which would otherwise silently un-ack this in-flight message.
+		ackCtx, ackCancel := context.WithTimeout(context.Background(), opTimeout)
+		_ = r.recv.AcceptMessage(ackCtx, msg)
+		ackCancel()
 		topic := ""
 		if msg.Properties != nil && msg.Properties.To != nil {
 			topic = *msg.Properties.To
