@@ -1,16 +1,51 @@
-# README
+# sol-go — Solace Pub/Sub Load Tester
 
-## About
+Desktop app (Wails v2 + Go + Svelte) for Solace PubSub+ load testing: runtime-scalable
+publishers and consumers with live metrics and logs. Connects to Solace over **AMQP 1.0**
+(`github.com/Azure/go-amqp`, pure Go — builds natively on Windows/macOS/Linux).
 
-This is the official Wails Svelte-TS template.
+## Prerequisites
+- Go 1.26+
+- Node.js 18+
+- Wails v2 CLI: `go install github.com/wailsapp/wails/v2/cmd/wails@latest`
+- A Solace PubSub+ broker with the AMQP service enabled (host, Message VPN, username, password)
 
-## Live Development
+## Develop
+```
+wails dev
+```
+Opens the app with hot reload.
 
-To run in live development mode, run `wails dev` in the project directory. This will run a Vite development
-server that will provide very fast hot reload of your frontend changes. If you want to develop in a browser
-and have access to your Go methods, there is also a dev server that runs on http://localhost:34115. Connect
-to this in your browser, and you can call your Go code from devtools.
+## Build
+```
+wails build
+```
+Produces a native binary in `build/bin/`.
 
-## Building
+## Test
+```
+go test ./... -race
+```
 
-To build a redistributable, production mode package, use `wails build`.
+## Usage
+1. Click **+ Add** under Publishers. Enter the broker connection:
+   - **Host**: AMQP URL, e.g. `amqp://your-host:5672` (or `amqps://your-host:5671` for TLS).
+     A bare `host:port` is assumed to be `amqp://`.
+   - **VPN**: your Solace Message VPN (selected via the AMQP connection hostname).
+   - **Username / Password**: SASL PLAIN credentials.
+   Set a Topic (e.g. `trade/test`), a rate (msgs/sec), and a payload mode (fixed/random). Click **Add**, then **Start**.
+2. Add a Consumer subscribed to the same topic (e.g. `trade/>`) and **Start** it.
+3. Watch the summary bar, per-instance cards, and the log panel update live.
+
+## Phase status
+Phase 1 (MVP): plain-text AMQP connect, one+ publisher/consumer at runtime, fixed/random
+payloads, direct topic publish/subscribe, live metrics + logs. Later phases add DB-driven
+publishing (from a SQLite source), TLS, message identifiers, queue consumers, and charts.
+
+## Architecture
+- `internal/solace` — AMQP adapter behind small interfaces (swappable; fake broker for tests).
+- `internal/publisher`, `internal/consumer` — one worker goroutine per instance, context-cancel
+  lifecycle, atomic metrics, pause/resume/rate control.
+- `internal/manager` — publisher/consumer managers owning instances and exposing UI read models.
+- `internal/metrics`, `internal/logging` — atomic counters + rate tracker, ring-buffer logger.
+- `app.go` — Wails bindings + a ~750ms ticker pushing dashboard state and logs to the Svelte UI.
