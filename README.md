@@ -5,7 +5,7 @@ publishers and consumers with live metrics and logs. Connects to Solace over **A
 (`github.com/Azure/go-amqp`, pure Go — builds natively on Windows/macOS/Linux).
 
 ## Prerequisites
-- Go 1.26+
+- Go 1.23+
 - Node.js 18+
 - Wails v2 CLI: `go install github.com/wailsapp/wails/v2/cmd/wails@latest`
 - A Solace PubSub+ broker with the AMQP service enabled (host, Message VPN, username, password)
