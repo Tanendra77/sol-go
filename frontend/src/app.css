@@ -1,0 +1,19 @@
+/* frontend/src/app.css */
+:root {
+  --bg: #121417; --panel: #1a1d21; --panel-2: #21262c;
+  --border: #2b3138; --text: #e6e9ec; --muted: #8b949e;
+  --accent: #2e8b57; --accent-bright: #3fae6e;
+  --green: #3fb950; --amber: #d29922; --red: #f85149;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif; }
+button { background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent-bright); }
+button:hover { border-color: var(--accent-bright); }
+input, select { background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.dot.running { background: var(--green); } .dot.paused { background: var(--amber); }
+.dot.error { background: var(--red); } .dot.stopped { background: var(--muted); }
